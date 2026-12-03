@@ -9,6 +9,9 @@ import java.util.Random;
 
 public class MazeApp extends JFrame {
 
+    /** Peta kecil yang dipakai oleh test/maze/Checks.java (jangan dihapus). */
+    static final Maze DEMO = new Maze("S..#...", ".#.#.#.", "...#.#.", ".#...#E", ".......");
+
     // Daftar map taman (bisa ditambah atau disesuaikan dengan map asli Anda)
     private static final String[][] GARDEN_MAPS = {
             {
@@ -56,15 +59,19 @@ public class MazeApp extends JFrame {
         setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
         setLayout(new BorderLayout());
 
-        // Header Panel bertema alam
-        JPanel topPanel = new JPanel(new BorderLayout(12, 0));
+        // Header Panel bertema alam: baris 1 = judul + kontrol, baris 2 = pesan status.
+        // Pesan status punya barisnya sendiri sehingga tidak pernah menumpuk dengan tombol.
+        JPanel topPanel = new JPanel(new BorderLayout());
         topPanel.setBackground(new Color(46, 90, 54));
-        topPanel.setBorder(BorderFactory.createEmptyBorder(10, 16, 10, 16));
 
-        statusLabel = new JLabel("Temui dia di ujung taman! (WASD / Panah)");
-        statusLabel.setForeground(new Color(245, 250, 240));
-        statusLabel.setFont(new Font("SansSerif", Font.BOLD, 13));
-        topPanel.add(statusLabel, BorderLayout.WEST);
+        JPanel headerRow = new JPanel(new BorderLayout(16, 0));
+        headerRow.setOpaque(false);
+        headerRow.setBorder(BorderFactory.createEmptyBorder(10, 16, 10, 16));
+
+        JLabel titleLabel = new JLabel("Garden Maze Escape");
+        titleLabel.setForeground(new Color(245, 250, 240));
+        titleLabel.setFont(new Font("SansSerif", Font.BOLD, 15));
+        headerRow.add(titleLabel, BorderLayout.WEST);
 
         JPanel rightControls = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
         rightControls.setOpaque(false);
@@ -81,31 +88,29 @@ public class MazeApp extends JFrame {
         });
 
         JButton resetBtn = createStyledButton("Ulangi");
-        resetBtn.addActionListener(e -> {
-            gameState.reset();
-            mazePanel.resetVisualState(gameState);
-            updateMoveLabel();
-            statusLabel.setText("Mulai dari awal! Gunakan WASD / Panah untuk berjalan.");
-            mazePanel.requestFocusInWindow();
-        });
+        resetBtn.addActionListener(e -> restartGame());
 
         JButton nextMapBtn = createStyledButton("Ganti Taman");
-        nextMapBtn.addActionListener(e -> {
-            currentMapIndex = (currentMapIndex + 1) % GARDEN_MAPS.length;
-            initGameLogic(currentMapIndex);
-            mazePanel.loadNewMaze(gameState);
-            pack();
-            setLocationRelativeTo(null);
-            updateMoveLabel();
-            statusLabel.setText("Taman baru dimuat! Temui dia di garis finish.");
-            mazePanel.requestFocusInWindow();
-        });
+        nextMapBtn.addActionListener(e -> nextMap());
 
         rightControls.add(moveCounterLabel);
         rightControls.add(hintBtn);
         rightControls.add(resetBtn);
         rightControls.add(nextMapBtn);
-        topPanel.add(rightControls, BorderLayout.EAST);
+        headerRow.add(rightControls, BorderLayout.EAST);
+
+        JPanel statusBar = new JPanel(new BorderLayout());
+        statusBar.setBackground(new Color(34, 68, 41));
+        statusBar.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createMatteBorder(1, 0, 0, 0, new Color(70, 120, 76)),
+                BorderFactory.createEmptyBorder(7, 16, 7, 16)));
+        statusLabel = new JLabel("Temui dia di ujung taman! (WASD / Panah)");
+        statusLabel.setForeground(new Color(225, 240, 218));
+        statusLabel.setFont(new Font("SansSerif", Font.PLAIN, 13));
+        statusBar.add(statusLabel, BorderLayout.CENTER);
+
+        topPanel.add(headerRow, BorderLayout.NORTH);
+        topPanel.add(statusBar, BorderLayout.SOUTH);
 
         add(topPanel, BorderLayout.NORTH);
 
@@ -122,6 +127,25 @@ public class MazeApp extends JFrame {
     private void initGameLogic(int mapIdx) {
         Maze maze = new Maze(GARDEN_MAPS[mapIdx]);
         this.gameState = new GameState(maze, new BfsFinder());
+    }
+
+    private void nextMap() {
+        currentMapIndex = (currentMapIndex + 1) % GARDEN_MAPS.length;
+        initGameLogic(currentMapIndex);
+        mazePanel.loadNewMaze(gameState);
+        pack();
+        setLocationRelativeTo(null);
+        updateMoveLabel();
+        statusLabel.setText("Taman baru dimuat! Temui dia di garis finish.");
+        mazePanel.requestFocusInWindow();
+    }
+
+    private void restartGame() {
+        gameState.reset();
+        mazePanel.resetVisualState(gameState);
+        updateMoveLabel();
+        statusLabel.setText("Mulai dari awal! Gunakan WASD / Panah untuk berjalan.");
+        mazePanel.requestFocusInWindow();
     }
 
     private void updateMoveLabel() {
@@ -166,11 +190,25 @@ public class MazeApp extends JFrame {
         private double hopProgress = 0.0;
         private int facingDir = 1; // 1 = kanan, -1 = kiri
 
-        // 2. Efek Terjatuh ke Semak (Bush Bump / Fall)
-        private boolean isFallingInBush = false;
-        private double bushFallProgress = 0.0;
+        // 2. Efek Mati saat menabrak semak + layar Game Over
+        private static final double DEATH_DURATION = 1.8; // detik
+        private boolean isDying = false;
+        private double deathProgress = 0.0; // 0..1
+        private boolean isGameOver = false;
+        private double gameOverFade = 0.0; // 0..1
         private int bumpDirRow = 0;
         private int bumpDirCol = 0;
+
+        // Tombol pada kartu Game Over (koordinat panel) + sisa jarak BFS ke finish
+        private final Rectangle playAgainBtn = new Rectangle();
+        private final Rectangle changeMapBtn = new Rectangle();
+        private boolean hoverPlayAgain = false;
+        private boolean hoverChangeMap = false;
+        private int remainingDistance = -1;
+
+        // Cache gambar semak (dibuat ulang tiap ganti peta)
+        private java.awt.image.BufferedImage bushLayer;
+        private Maze bushLayerMaze;
 
         // 3. Efek Bersatu di Garis Finish
         private boolean isReunited = false;
@@ -194,7 +232,16 @@ public class MazeApp extends JFrame {
             addKeyListener(new KeyAdapter() {
                 @Override
                 public void keyPressed(KeyEvent e) {
-                    if (isReunited)
+                    if (isGameOver) {
+                        int k = e.getKeyCode();
+                        if (k == KeyEvent.VK_ENTER || k == KeyEvent.VK_R || k == KeyEvent.VK_SPACE) {
+                            restartGame();
+                        } else if (k == KeyEvent.VK_N) {
+                            nextMap();
+                        }
+                        return;
+                    }
+                    if (isReunited || isDying)
                         return;
 
                     int dRow = 0, dCol = 0;
@@ -229,6 +276,22 @@ public class MazeApp extends JFrame {
                 @Override
                 public void mousePressed(MouseEvent e) {
                     requestFocusInWindow();
+                    if (isGameOver && gameOverFade > 0.6) {
+                        if (playAgainBtn.contains(e.getPoint())) {
+                            restartGame();
+                        } else if (changeMapBtn.contains(e.getPoint())) {
+                            nextMap();
+                        }
+                    }
+                }
+            });
+            addMouseMotionListener(new MouseMotionAdapter() {
+                @Override
+                public void mouseMoved(MouseEvent e) {
+                    hoverPlayAgain = isGameOver && playAgainBtn.contains(e.getPoint());
+                    hoverChangeMap = isGameOver && changeMapBtn.contains(e.getPoint());
+                    setCursor(Cursor.getPredefinedCursor(hoverPlayAgain || hoverChangeMap
+                            ? Cursor.HAND_CURSOR : Cursor.DEFAULT_CURSOR));
                 }
             });
 
@@ -258,7 +321,14 @@ public class MazeApp extends JFrame {
         public void resetVisualState(GameState currentState) {
             this.state = currentState;
             this.isHopping = false;
-            this.isFallingInBush = false;
+            this.isDying = false;
+            this.deathProgress = 0.0;
+            this.isGameOver = false;
+            this.gameOverFade = 0.0;
+            this.hoverPlayAgain = this.hoverChangeMap = false;
+            this.playAgainBtn.setBounds(0, 0, 0, 0);
+            this.changeMapBtn.setBounds(0, 0, 0, 0);
+            setCursor(Cursor.getDefaultCursor());
             this.isReunited = false;
             this.reunionProgress = 0.0;
             this.showHint = false;
@@ -294,7 +364,6 @@ public class MazeApp extends JFrame {
                 targetCol = state.player().col();
                 isHopping = true;
                 hopProgress = 0.0;
-                isFallingInBush = false;
 
                 // Cek kemenangan via state.won()
                 if (state.won()) {
@@ -306,16 +375,19 @@ public class MazeApp extends JFrame {
                             targetRow * TILE_SIZE + TILE_SIZE / 2.0);
                 }
             } else if (!state.won()) {
-                // move() mengembalikan false -> Menabrak semak-semak (bush)!
-                isFallingInBush = true;
-                bushFallProgress = 0.0;
+                // move() mengembalikan false -> Menabrak semak-semak berduri -> MATI!
+                isHopping = false;
+                visualRow = targetRow = startRow = prevRow;
+                visualCol = targetCol = startCol = prevCol;
+                isDying = true;
+                deathProgress = 0.0;
                 bumpDirRow = dRow;
                 bumpDirCol = dCol;
-                statusLabel.setText("Aduh! Terjatuh ke dalam semak-semak!");
+                statusLabel.setText("Aduh! Tersangkut di semak berduri...");
 
-                double px = (prevCol + dCol * 0.45) * TILE_SIZE + TILE_SIZE / 2.0;
-                double py = (prevRow + dRow * 0.45) * TILE_SIZE + TILE_SIZE / 2.0;
-                spawnLeafParticles(px, py, 10);
+                double px = (prevCol + dCol * 0.5) * TILE_SIZE + TILE_SIZE / 2.0;
+                double py = (prevRow + dRow * 0.5) * TILE_SIZE + TILE_SIZE / 2.0;
+                spawnLeafParticles(px, py, 22);
             }
         }
 
@@ -334,16 +406,21 @@ public class MazeApp extends JFrame {
                 visualCol = startCol + (targetCol - startCol) * ease;
             }
 
-            // Update Animasi Terjatuh ke Bush
-            if (isFallingInBush) {
-                bushFallProgress += dt * 2.8;
-                if (bushFallProgress >= 1.0) {
-                    bushFallProgress = 0.0;
-                    isFallingInBush = false;
-                    if (!isReunited) {
-                        statusLabel.setText("Bangkit lagi! Cari jalan setapak yang terbuka.");
-                    }
+            // Update Animasi Mati -> Game Over
+            if (isDying) {
+                deathProgress += dt / DEATH_DURATION;
+                if (deathProgress >= 1.0) {
+                    deathProgress = 1.0;
+                    isDying = false;
+                    isGameOver = true;
+                    gameOverFade = 0.0;
+                    List<Cell> rest = state.route();
+                    remainingDistance = rest.isEmpty() ? -1 : rest.size() - 1;
+                    statusLabel.setText("Game over \u2014 tekan ENTER untuk main lagi, atau N untuk ganti taman.");
                 }
+            }
+            if (isGameOver && gameOverFade < 1.0) {
+                gameOverFade = Math.min(1.0, gameOverFade + dt * 2.5);
             }
 
             // Update Animasi Bersatu di Finish
@@ -395,12 +472,25 @@ public class MazeApp extends JFrame {
         @Override
         protected void paintComponent(Graphics g) {
             super.paintComponent(g);
-            Graphics2D g2 = (Graphics2D) g.create();
-            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            Graphics2D screen = (Graphics2D) g.create();
+            screen.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
 
             Maze maze = state.maze();
             int rows = maze.height();
             int cols = maze.width();
+
+            // Latar belakang + taman diletakkan di tengah panel (tidak ada strip abu-abu)
+            screen.setColor(new Color(24, 52, 28));
+            screen.fillRect(0, 0, getWidth(), getHeight());
+            Graphics2D g2 = (Graphics2D) screen.create();
+            g2.translate(Math.max(0, (getWidth() - cols * TILE_SIZE) / 2),
+                    Math.max(0, (getHeight() - rows * TILE_SIZE) / 2));
+
+            // Guncangan layar sesaat ketika menabrak semak
+            if (isDying && deathProgress < 0.3) {
+                double amp = 5.0 * (1.0 - deathProgress / 0.3);
+                g2.translate((rand.nextDouble() - 0.5) * 2 * amp, (rand.nextDouble() - 0.5) * 2 * amp);
+            }
 
             // 1. Gambar Lantai Rumput Taman
             for (int r = 0; r < rows; r++) {
@@ -419,7 +509,7 @@ public class MazeApp extends JFrame {
             }
 
             // 2. Gambar Hint Jalur BFS dari state.route()
-            if (showHint && !isReunited) {
+            if (showHint && !isReunited && !isDying && !isGameOver) {
                 drawHintPath(g2);
             }
 
@@ -429,14 +519,12 @@ public class MazeApp extends JFrame {
             int goalC = exitCell.col();
             drawGoalGardenArch(g2, goalC * TILE_SIZE, goalR * TILE_SIZE);
 
-            // 4. Gambar Dinding (!maze.open(cell)) sebagai Semak-Semak (Bush)
-            for (int r = 0; r < rows; r++) {
-                for (int c = 0; c < cols; c++) {
-                    if (!maze.open(new Cell(r, c))) {
-                        drawBushWall(g2, c * TILE_SIZE, r * TILE_SIZE, r, c);
-                    }
-                }
+            // 4. Gambar Dinding (!maze.open(cell)) sebagai Semak-Semak (Bush) realistis
+            if (bushLayer == null || bushLayerMaze != maze) {
+                bushLayer = buildBushLayer(maze);
+                bushLayerMaze = maze;
             }
+            g2.drawImage(bushLayer, 0, 0, null);
 
             // 5. Gambar Karakter Perempuan (Menunggu di Exit) & Laki-laki (Player)
             double girlBaseX = goalC * TILE_SIZE + TILE_SIZE / 2.0;
@@ -453,17 +541,12 @@ public class MazeApp extends JFrame {
             } else {
                 drawGirlCharacter(g2, girlBaseX, girlBaseY, false);
 
-                double jumpHeight = isHopping ? Math.sin(hopProgress * Math.PI) * 12.0 : 0.0;
-
-                double fallOffsetX = 0, fallOffsetY = 0, fallAngle = 0;
-                if (isFallingInBush) {
-                    double impulse = Math.sin(bushFallProgress * Math.PI);
-                    fallOffsetX = bumpDirCol * impulse * 14.0;
-                    fallOffsetY = bumpDirRow * impulse * 14.0;
-                    fallAngle = impulse * Math.toRadians(65) * (bumpDirCol != 0 ? bumpDirCol : facingDir);
+                if (isDying || isGameOver) {
+                    drawDeathSequence(g2, boyBaseX, boyBaseY);
+                } else {
+                    double jumpHeight = isHopping ? Math.sin(hopProgress * Math.PI) * 12.0 : 0.0;
+                    drawBoyCharacter(g2, boyBaseX, boyBaseY, jumpHeight, 0, false);
                 }
-
-                drawBoyCharacter(g2, boyBaseX + fallOffsetX, boyBaseY + fallOffsetY, jumpHeight, fallAngle, false);
             }
 
             // 6. Gambar Partikel (Daun terbang / Hati cinta)
@@ -472,6 +555,225 @@ public class MazeApp extends JFrame {
             }
 
             g2.dispose();
+
+            // 7. Kilatan merah saat menabrak + layar Game Over (koordinat panel)
+            if (isDying && deathProgress < 0.35) {
+                int a = (int) (110 * (1.0 - deathProgress / 0.35));
+                screen.setColor(new Color(200, 0, 0, a));
+                screen.fillRect(0, 0, getWidth(), getHeight());
+            }
+            if (isGameOver) {
+                drawGameOverOverlay(screen);
+            }
+
+            screen.dispose();
+        }
+
+        /**
+         * Urutan animasi mati:
+         * 0.00-0.20 tersentak masuk ke semak, 0.20-0.50 roboh ke tanah,
+         * 0.50-1.00 tubuh memudar dan arwah melayang ke atas.
+         */
+        private void drawDeathSequence(Graphics2D g2, double cx, double cy) {
+            double p = isGameOver ? 1.0 : deathProgress;
+            int fallSide = bumpDirCol != 0 ? -bumpDirCol : -facingDir; // roboh menjauhi semak
+
+            double offX = 0, offY = 0, angle = 0, bodyAlpha = 1.0;
+            if (p < 0.2) {
+                double impulse = Math.sin((p / 0.2) * Math.PI);
+                offX = bumpDirCol * impulse * 14.0;
+                offY = bumpDirRow * impulse * 14.0;
+                angle = Math.sin((p / 0.2) * Math.PI * 6) * Math.toRadians(12); // gemetar
+            } else {
+                double t = Math.min(1.0, (p - 0.2) / 0.3);
+                double ease = 1 - Math.pow(1 - t, 3);
+                angle = fallSide * Math.toRadians(90) * ease;
+                offY = 6.0 * ease;
+                // sedikit memantul saat menyentuh tanah
+                if (t >= 1.0 && p < 0.6) {
+                    offY -= Math.sin(((p - 0.5) / 0.1) * Math.PI) * 3.0;
+                }
+                if (p > 0.5) {
+                    bodyAlpha = 1.0 - 0.45 * Math.min(1.0, (p - 0.5) / 0.5);
+                }
+            }
+
+            Graphics2D bg = (Graphics2D) g2.create();
+            bg.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER, (float) bodyAlpha));
+            drawBoyCharacter(bg, cx + offX, cy + offY, 0, angle, false);
+            bg.dispose();
+
+            // Bintang-bintang pusing di atas tubuh
+            if (p > 0.35) {
+                double sa = isGameOver ? 0.8 : Math.min(1.0, (p - 0.35) / 0.15);
+                for (int i = 0; i < 3; i++) {
+                    double a = idleWaveTime * 1.3 + i * (Math.PI * 2 / 3);
+                    double sx = cx + offX + Math.cos(a) * 11;
+                    double sy = cy + offY - 8 + Math.sin(a) * 4;
+                    drawStar(g2, sx, sy, 3.5, new Color(255, 214, 0, (int) (230 * sa)));
+                }
+            }
+
+            // Arwah melayang ke atas
+            if (!isGameOver && p > 0.5) {
+                double t = (p - 0.5) / 0.5;
+                double ghostAlpha = t < 0.3 ? t / 0.3 : 1.0 - (t - 0.3) / 0.7;
+                double gx = cx + Math.sin(t * Math.PI * 3) * 4;
+                double gy = cy - 6 - t * 38;
+                drawGhost(g2, gx, gy, Math.max(0, Math.min(1, ghostAlpha)));
+            }
+        }
+
+        private void drawStar(Graphics2D g2, double cx, double cy, double r, Color color) {
+            int[] xs = new int[10];
+            int[] ys = new int[10];
+            for (int i = 0; i < 10; i++) {
+                double rad = (i % 2 == 0) ? r : r * 0.45;
+                double a = -Math.PI / 2 + i * Math.PI / 5;
+                xs[i] = (int) Math.round(cx + Math.cos(a) * rad);
+                ys[i] = (int) Math.round(cy + Math.sin(a) * rad);
+            }
+            g2.setColor(color);
+            g2.fillPolygon(xs, ys, 10);
+        }
+
+        private void drawGhost(Graphics2D g2, double cx, double cy, double alpha) {
+            Graphics2D gg = (Graphics2D) g2.create();
+            gg.translate(cx, cy);
+            gg.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER, (float) alpha));
+
+            java.awt.geom.Path2D body = new java.awt.geom.Path2D.Double();
+            body.moveTo(-8, 2);
+            body.curveTo(-8, -14, 8, -14, 8, 2);
+            body.lineTo(8, 9);
+            double wave = idleWaveTime * 2;
+            for (int i = 0; i < 4; i++) {
+                double x0 = 8 - i * 4;
+                double dip = (i % 2 == 0 ? 3 : 0) + Math.sin(wave + i) * 1.0;
+                body.quadTo(x0 - 2, 9 + dip, x0 - 4, 9);
+            }
+            body.closePath();
+
+            gg.setColor(new Color(255, 255, 255, 60));
+            gg.fill(new java.awt.geom.Ellipse2D.Double(-12, -14, 24, 28));
+            gg.setColor(new Color(245, 248, 255, 230));
+            gg.fill(body);
+            gg.setColor(new Color(170, 180, 210, 200));
+            gg.setStroke(new BasicStroke(1f));
+            gg.draw(body);
+
+            gg.setColor(new Color(60, 60, 80));
+            gg.fillOval(-4, -5, 3, 4);
+            gg.fillOval(1, -5, 3, 4);
+            gg.drawArc(-2, -1, 4, 3, 0, 180); // mulut sedih
+            gg.dispose();
+        }
+
+        private void drawGameOverOverlay(Graphics2D g2) {
+            double f = gameOverFade;
+            double ease = 1 - Math.pow(1 - f, 3);
+            int w = getWidth();
+            int h = getHeight();
+
+            Graphics2D o = (Graphics2D) g2.create();
+            o.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+            o.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE);
+
+            // Latar gelap dengan vignette
+            float radius = (float) Math.max(w, h) * 0.75f;
+            o.setPaint(new RadialGradientPaint(new java.awt.geom.Point2D.Float(w / 2f, h / 2f), radius,
+                    new float[] { 0f, 1f },
+                    new Color[] { new Color(8, 14, 10, (int) (150 * f)), new Color(4, 8, 5, (int) (215 * f)) }));
+            o.fillRect(0, 0, w, h);
+
+            o.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER, (float) f));
+
+            // Kartu
+            int cardW = Math.min(380, w - 48);
+            int cardH = 292;
+            int cardX = (w - cardW) / 2;
+            int cardY = (int) ((h - cardH) / 2 + 12 + (1 - ease) * 36);
+
+            for (int i = 0; i < 8; i++) { // bayangan lembut
+                o.setColor(new Color(0, 0, 0, 14));
+                o.fillRoundRect(cardX - i, cardY - i + 8, cardW + 2 * i, cardH + 2 * i, 22 + i, 22 + i);
+            }
+            o.setColor(new Color(252, 252, 250));
+            o.fillRoundRect(cardX, cardY, cardW, cardH, 20, 20);
+
+            // Ikon lingkaran merah dengan tanda X, menonjol di atas kartu
+            int iconR = 30;
+            int icx = w / 2;
+            int icy = cardY;
+            o.setColor(new Color(252, 252, 250));
+            o.fillOval(icx - iconR - 6, icy - iconR - 6, (iconR + 6) * 2, (iconR + 6) * 2);
+            o.setPaint(new GradientPaint(icx, icy - iconR, new Color(239, 83, 80), icx, icy + iconR,
+                    new Color(198, 40, 40)));
+            o.fillOval(icx - iconR, icy - iconR, iconR * 2, iconR * 2);
+            o.setColor(Color.WHITE);
+            o.setStroke(new BasicStroke(4.5f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+            int xs = 10;
+            o.drawLine(icx - xs, icy - xs, icx + xs, icy + xs);
+            o.drawLine(icx + xs, icy - xs, icx - xs, icy + xs);
+
+            // Judul + subjudul
+            int y = cardY + iconR + 38;
+            o.setFont(new Font("SansSerif", Font.BOLD, 26));
+            drawCentered(o, "Game Over", w / 2, y, new Color(33, 37, 41));
+            y += 24;
+            o.setFont(new Font("SansSerif", Font.PLAIN, 13));
+            drawCentered(o, "Kamu tersangkut di semak berduri.", w / 2, y, new Color(108, 117, 125));
+
+            // Statistik
+            y += 18;
+            int pad = 24;
+            int gap = 12;
+            int boxW = (cardW - pad * 2 - gap) / 2;
+            int boxH = 58;
+            String rest = remainingDistance >= 0 ? String.valueOf(remainingDistance) : "-";
+            drawStatBox(o, cardX + pad, y, boxW, boxH, "LANGKAH", String.valueOf(state.moves()));
+            drawStatBox(o, cardX + pad + boxW + gap, y, boxW, boxH, "SISA KE FINISH", rest);
+
+            // Tombol
+            y += boxH + 18;
+            int btnH = 40;
+            playAgainBtn.setBounds(cardX + pad, y, boxW, btnH);
+            changeMapBtn.setBounds(cardX + pad + boxW + gap, y, boxW, btnH);
+
+            o.setColor(hoverPlayAgain ? new Color(56, 142, 60) : new Color(46, 125, 50));
+            o.fillRoundRect(playAgainBtn.x, playAgainBtn.y, playAgainBtn.width, playAgainBtn.height, 10, 10);
+            o.setFont(new Font("SansSerif", Font.BOLD, 14));
+            drawCentered(o, "Main Lagi", (int) playAgainBtn.getCenterX(), playAgainBtn.y + 25, Color.WHITE);
+
+            o.setColor(hoverChangeMap ? new Color(237, 245, 236) : new Color(252, 252, 250));
+            o.fillRoundRect(changeMapBtn.x, changeMapBtn.y, changeMapBtn.width, changeMapBtn.height, 10, 10);
+            o.setColor(new Color(46, 125, 50));
+            o.setStroke(new BasicStroke(1.5f));
+            o.drawRoundRect(changeMapBtn.x, changeMapBtn.y, changeMapBtn.width - 1, changeMapBtn.height - 1, 10, 10);
+            drawCentered(o, "Ganti Taman", (int) changeMapBtn.getCenterX(), changeMapBtn.y + 25,
+                    new Color(46, 125, 50));
+
+            // Petunjuk keyboard
+            y += btnH + 20;
+            o.setFont(new Font("SansSerif", Font.PLAIN, 11));
+            drawCentered(o, "ENTER  main lagi     \u00b7     N  ganti taman", w / 2, y, new Color(134, 142, 150));
+
+            o.dispose();
+        }
+
+        private void drawStatBox(Graphics2D o, int x, int y, int w, int h, String label, String value) {
+            o.setColor(new Color(241, 245, 240));
+            o.fillRoundRect(x, y, w, h, 12, 12);
+            o.setFont(new Font("SansSerif", Font.BOLD, 10));
+            drawCentered(o, label, x + w / 2, y + 19, new Color(120, 134, 122));
+            o.setFont(new Font("SansSerif", Font.BOLD, 22));
+            drawCentered(o, value, x + w / 2, y + 45, new Color(33, 37, 41));
+        }
+
+        private void drawCentered(Graphics2D o, String text, int cx, int baselineY, Color color) {
+            FontMetrics fm = o.getFontMetrics();
+            o.setColor(color);
+            o.drawString(text, cx - fm.stringWidth(text) / 2, baselineY);
         }
 
         private void drawGrassTuft(Graphics2D g2, int x, int y, int r, int c) {
@@ -490,28 +792,182 @@ public class MazeApp extends JFrame {
             }
         }
 
-        private void drawBushWall(Graphics2D g2, int x, int y, int r, int c) {
-            g2.setColor(new Color(45, 85, 40, 110));
-            g2.fillOval(x + 2, y + 6, TILE_SIZE - 4, TILE_SIZE - 4);
+        /**
+         * Membuat satu gambar berisi seluruh semak pada peta. Gambar ini di-cache
+         * sehingga daun-daun tidak perlu digambar ulang setiap frame.
+         */
+        private java.awt.image.BufferedImage buildBushLayer(Maze maze) {
+            int rows = maze.height();
+            int cols = maze.width();
+            java.awt.image.BufferedImage img = new java.awt.image.BufferedImage(
+                    cols * TILE_SIZE, rows * TILE_SIZE, java.awt.image.BufferedImage.TYPE_INT_ARGB);
+            Graphics2D g = img.createGraphics();
+            g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            g.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY);
 
-            g2.setColor(new Color(34, 102, 46));
-            g2.fillOval(x + 2, y + 2, TILE_SIZE - 4, TILE_SIZE - 6);
-            g2.fillOval(x, y + 8, TILE_SIZE / 2 + 4, TILE_SIZE / 2 + 4);
-            g2.fillOval(x + TILE_SIZE / 2 - 4, y + 8, TILE_SIZE / 2 + 4, TILE_SIZE / 2 + 4);
-
-            g2.setColor(new Color(56, 142, 60));
-            g2.fillOval(x + 5, y + 4, TILE_SIZE - 10, TILE_SIZE - 12);
-            g2.fillOval(x + 3, y + 10, TILE_SIZE / 2, TILE_SIZE / 2);
-            g2.fillOval(x + TILE_SIZE / 2 - 3, y + 10, TILE_SIZE / 2, TILE_SIZE / 2);
-
-            g2.setColor(new Color(102, 187, 106));
-            g2.fillOval(x + 10, y + 6, TILE_SIZE - 20, 12);
-
-            if ((r + c) % 3 == 0) {
-                g2.setColor(new Color(244, 143, 177));
-                g2.fillOval(x + 11, y + 16, 5, 5);
-                g2.fillOval(x + 27, y + 21, 5, 5);
+            // Pass 1: bayangan lembut di tanah (jatuh ke bawah-kanan)
+            for (int r = 0; r < rows; r++) {
+                for (int c = 0; c < cols; c++) {
+                    if (maze.open(new Cell(r, c))) continue;
+                    int x = c * TILE_SIZE, y = r * TILE_SIZE;
+                    for (int i = 0; i < 4; i++) {
+                        g.setColor(new Color(20, 45, 15, 22));
+                        g.fillRoundRect(x - 1 + i, y + 3 + i, TILE_SIZE + 2 - i, TILE_SIZE + 1 - i, 18, 18);
+                    }
+                }
             }
+
+            // Pass 2: massa dasar semak yang gelap, menyambung ke semak tetangga
+            for (int r = 0; r < rows; r++) {
+                for (int c = 0; c < cols; c++) {
+                    if (maze.open(new Cell(r, c))) continue;
+                    drawBushBase(g, maze, r, c);
+                }
+            }
+
+            // Pass 3: rumpun dedaunan berlapis (gelap -> terang)
+            for (int r = 0; r < rows; r++) {
+                for (int c = 0; c < cols; c++) {
+                    if (maze.open(new Cell(r, c))) continue;
+                    drawBushFoliage(g, maze, r, c);
+                }
+            }
+
+            g.dispose();
+            return img;
+        }
+
+        private boolean isWall(Maze maze, int r, int c) {
+            if (r < 0 || c < 0 || r >= maze.height() || c >= maze.width()) return true;
+            return !maze.open(new Cell(r, c));
+        }
+
+        private void drawBushBase(Graphics2D g, Maze maze, int r, int c) {
+            int x = c * TILE_SIZE, y = r * TILE_SIZE;
+            boolean up = isWall(maze, r - 1, c), down = isWall(maze, r + 1, c);
+            boolean left = isWall(maze, r, c - 1), right = isWall(maze, r, c + 1);
+            int inset = 3;
+
+            int x0 = x + (left ? 0 : inset);
+            int y0 = y + (up ? 0 : inset);
+            int x1 = x + TILE_SIZE - (right ? 0 : inset);
+            int y1 = y + TILE_SIZE - (down ? 0 : inset);
+
+            Paint grad = new GradientPaint(x, y, new Color(36, 92, 38), x, y + TILE_SIZE, new Color(16, 52, 22));
+            g.setPaint(grad);
+            g.fillRoundRect(x0, y0, x1 - x0, y1 - y0, 22, 22);
+            // isi sudut yang tersambung agar pagar semak terlihat menyatu
+            if (left) g.fillRect(x, y0, TILE_SIZE / 2, y1 - y0);
+            if (right) g.fillRect(x + TILE_SIZE / 2, y0, TILE_SIZE / 2, y1 - y0);
+            if (up) g.fillRect(x0, y, x1 - x0, TILE_SIZE / 2);
+            if (down) g.fillRect(x0, y + TILE_SIZE / 2, x1 - x0, TILE_SIZE / 2);
+        }
+
+        private void drawBushFoliage(Graphics2D g, Maze maze, int r, int c) {
+            int x = c * TILE_SIZE, y = r * TILE_SIZE;
+            Random rnd = new Random(r * 7919L + c * 104729L + 17);
+            boolean up = isWall(maze, r - 1, c), down = isWall(maze, r + 1, c);
+            boolean left = isWall(maze, r, c - 1), right = isWall(maze, r, c + 1);
+
+            // batas area daun: sedikit tumpah ke jalan setapak agar tepinya organik
+            double minX = x + (left ? -2 : 1), maxX = x + TILE_SIZE + (right ? 2 : -1);
+            double minY = y + (up ? -2 : 0), maxY = y + TILE_SIZE + (down ? 2 : -3);
+
+            Color[] palette = {
+                    new Color(18, 58, 24), new Color(27, 79, 33), new Color(38, 101, 42),
+                    new Color(52, 125, 52), new Color(74, 150, 64), new Color(104, 176, 80),
+                    new Color(140, 200, 104)
+            };
+
+            // 3-4 pusat rumpun per petak
+            int clumps = 3 + rnd.nextInt(2);
+            double[][] centers = new double[clumps][2];
+            for (int i = 0; i < clumps; i++) {
+                centers[i][0] = x + 8 + rnd.nextDouble() * (TILE_SIZE - 16);
+                centers[i][1] = y + 8 + rnd.nextDouble() * (TILE_SIZE - 16);
+            }
+
+            // lapisan: daun gelap di dalam, daun terang di sisi atas-kiri (arah cahaya)
+            int[][] layers = { { 0, 2, 34 }, { 1, 4, 30 }, { 3, 5, 22 }, { 5, 6, 10 } };
+            for (int li = 0; li < layers.length; li++) {
+                int lo = layers[li][0], hi = layers[li][1], count = layers[li][2];
+                double spread = 11 - li * 2.2;
+                double lightBias = li * 2.6; // geser ke kiri-atas untuk lapisan terang
+                for (int i = 0; i < count; i++) {
+                    double[] ctr = centers[rnd.nextInt(clumps)];
+                    double lx = ctr[0] + rnd.nextGaussian() * spread - lightBias;
+                    double ly = ctr[1] + rnd.nextGaussian() * spread - lightBias;
+                    lx = Math.max(minX, Math.min(maxX, lx));
+                    ly = Math.max(minY, Math.min(maxY, ly));
+                    Color base = palette[lo + rnd.nextInt(hi - lo + 1)];
+                    drawLeaf(g, lx, ly, 5 + rnd.nextDouble() * 4, 3 + rnd.nextDouble() * 2,
+                            rnd.nextDouble() * Math.PI, base);
+                }
+            }
+
+            // celah gelap kecil untuk kedalaman
+            g.setColor(new Color(8, 30, 12, 120));
+            for (int i = 0; i < 5; i++) {
+                double gx = x + 6 + rnd.nextDouble() * (TILE_SIZE - 12);
+                double gy = y + 10 + rnd.nextDouble() * (TILE_SIZE - 16);
+                g.fill(new java.awt.geom.Ellipse2D.Double(gx, gy, 2.5, 2));
+            }
+
+            // kilau embun / pantulan cahaya
+            g.setColor(new Color(220, 255, 200, 120));
+            for (int i = 0; i < 4; i++) {
+                double sx = x + 4 + rnd.nextDouble() * (TILE_SIZE - 14);
+                double sy = y + 3 + rnd.nextDouble() * (TILE_SIZE / 2.0);
+                g.fill(new java.awt.geom.Ellipse2D.Double(sx, sy, 1.6, 1.6));
+            }
+
+            // sesekali bunga kecil atau buah beri
+            int deco = rnd.nextInt(6);
+            if (deco == 0) {
+                for (int i = 0; i < 3; i++) {
+                    drawTinyFlower(g, x + 7 + rnd.nextDouble() * (TILE_SIZE - 14),
+                            y + 7 + rnd.nextDouble() * (TILE_SIZE - 16),
+                            rnd.nextBoolean() ? new Color(255, 255, 255) : new Color(248, 160, 190));
+                }
+            } else if (deco == 1) {
+                for (int i = 0; i < 4; i++) {
+                    double bx = x + 8 + rnd.nextDouble() * (TILE_SIZE - 16);
+                    double by = y + 10 + rnd.nextDouble() * (TILE_SIZE - 18);
+                    g.setColor(new Color(150, 20, 35));
+                    g.fill(new java.awt.geom.Ellipse2D.Double(bx, by, 4, 4));
+                    g.setColor(new Color(255, 160, 160, 200));
+                    g.fill(new java.awt.geom.Ellipse2D.Double(bx + 0.8, by + 0.6, 1.3, 1.3));
+                }
+            }
+        }
+
+        private void drawLeaf(Graphics2D g, double cx, double cy, double w, double h, double angle, Color color) {
+            java.awt.geom.AffineTransform old = g.getTransform();
+            g.translate(cx, cy);
+            g.rotate(angle);
+            java.awt.geom.Path2D leaf = new java.awt.geom.Path2D.Double();
+            leaf.moveTo(-w / 2, 0);
+            leaf.quadTo(0, -h, w / 2, 0);
+            leaf.quadTo(0, h, -w / 2, 0);
+            leaf.closePath();
+            g.setColor(color);
+            g.fill(leaf);
+            // tulang daun tipis
+            g.setColor(new Color(Math.min(255, color.getRed() + 25), Math.min(255, color.getGreen() + 30),
+                    Math.min(255, color.getBlue() + 20), 110));
+            g.setStroke(new BasicStroke(0.5f));
+            g.draw(new java.awt.geom.Line2D.Double(-w / 2 + 1, 0, w / 2 - 1, 0));
+            g.setTransform(old);
+        }
+
+        private void drawTinyFlower(Graphics2D g, double cx, double cy, Color petal) {
+            g.setColor(petal);
+            for (int i = 0; i < 5; i++) {
+                double a = i * Math.PI * 2 / 5;
+                g.fill(new java.awt.geom.Ellipse2D.Double(cx + Math.cos(a) * 2 - 1.5, cy + Math.sin(a) * 2 - 1.5, 3, 3));
+            }
+            g.setColor(new Color(255, 205, 60));
+            g.fill(new java.awt.geom.Ellipse2D.Double(cx - 1.2, cy - 1.2, 2.4, 2.4));
         }
 
         private void drawGoalGardenArch(Graphics2D g2, int x, int y) {
@@ -562,8 +1018,17 @@ public class MazeApp extends JFrame {
 
             pg.setColor(Color.DARK_GRAY);
             int eyeOffset = facingDir * 2;
-            pg.fillOval(-4 + eyeOffset, -13, 2, 3);
-            pg.fillOval(2 + eyeOffset, -13, 2, 3);
+            if ((isDying && deathProgress > 0.2) || isGameOver) {
+                // Mata "X" saat pingsan / mati
+                pg.setStroke(new BasicStroke(1.3f));
+                for (int ex : new int[] { -4 + eyeOffset, 2 + eyeOffset }) {
+                    pg.drawLine(ex - 1, -14, ex + 2, -11);
+                    pg.drawLine(ex + 2, -14, ex - 1, -11);
+                }
+            } else {
+                pg.fillOval(-4 + eyeOffset, -13, 2, 3);
+                pg.fillOval(2 + eyeOffset, -13, 2, 3);
+            }
 
             pg.dispose();
         }
