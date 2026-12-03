@@ -3,6 +3,7 @@ src/maze/Cell.java
 src/maze/GameState.java
 src/maze/Maze.java
 src/maze/MazeApp.java
+src/maze/MazeGenerator.java
 src/maze/SoundEffects.java
 src/maze/PathFinder.java
 test/maze/Checks.java
