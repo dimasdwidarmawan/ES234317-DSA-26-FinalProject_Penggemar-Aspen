@@ -59,15 +59,19 @@ public class MazeApp extends JFrame {
         setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
         setLayout(new BorderLayout());
 
-        // Header Panel bertema alam
-        JPanel topPanel = new JPanel(new BorderLayout(12, 0));
+        // Header Panel bertema alam: baris 1 = judul + kontrol, baris 2 = pesan status.
+        // Pesan status punya barisnya sendiri sehingga tidak pernah menumpuk dengan tombol.
+        JPanel topPanel = new JPanel(new BorderLayout());
         topPanel.setBackground(new Color(46, 90, 54));
-        topPanel.setBorder(BorderFactory.createEmptyBorder(10, 16, 10, 16));
 
-        statusLabel = new JLabel("Temui dia di ujung taman! (WASD / Panah)");
-        statusLabel.setForeground(new Color(245, 250, 240));
-        statusLabel.setFont(new Font("SansSerif", Font.BOLD, 13));
-        topPanel.add(statusLabel, BorderLayout.WEST);
+        JPanel headerRow = new JPanel(new BorderLayout(16, 0));
+        headerRow.setOpaque(false);
+        headerRow.setBorder(BorderFactory.createEmptyBorder(10, 16, 10, 16));
+
+        JLabel titleLabel = new JLabel("Garden Maze Escape");
+        titleLabel.setForeground(new Color(245, 250, 240));
+        titleLabel.setFont(new Font("SansSerif", Font.BOLD, 15));
+        headerRow.add(titleLabel, BorderLayout.WEST);
 
         JPanel rightControls = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
         rightControls.setOpaque(false);
@@ -87,22 +91,26 @@ public class MazeApp extends JFrame {
         resetBtn.addActionListener(e -> restartGame());
 
         JButton nextMapBtn = createStyledButton("Ganti Taman");
-        nextMapBtn.addActionListener(e -> {
-            currentMapIndex = (currentMapIndex + 1) % GARDEN_MAPS.length;
-            initGameLogic(currentMapIndex);
-            mazePanel.loadNewMaze(gameState);
-            pack();
-            setLocationRelativeTo(null);
-            updateMoveLabel();
-            statusLabel.setText("Taman baru dimuat! Temui dia di garis finish.");
-            mazePanel.requestFocusInWindow();
-        });
+        nextMapBtn.addActionListener(e -> nextMap());
 
         rightControls.add(moveCounterLabel);
         rightControls.add(hintBtn);
         rightControls.add(resetBtn);
         rightControls.add(nextMapBtn);
-        topPanel.add(rightControls, BorderLayout.EAST);
+        headerRow.add(rightControls, BorderLayout.EAST);
+
+        JPanel statusBar = new JPanel(new BorderLayout());
+        statusBar.setBackground(new Color(34, 68, 41));
+        statusBar.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createMatteBorder(1, 0, 0, 0, new Color(70, 120, 76)),
+                BorderFactory.createEmptyBorder(7, 16, 7, 16)));
+        statusLabel = new JLabel("Temui dia di ujung taman! (WASD / Panah)");
+        statusLabel.setForeground(new Color(225, 240, 218));
+        statusLabel.setFont(new Font("SansSerif", Font.PLAIN, 13));
+        statusBar.add(statusLabel, BorderLayout.CENTER);
+
+        topPanel.add(headerRow, BorderLayout.NORTH);
+        topPanel.add(statusBar, BorderLayout.SOUTH);
 
         add(topPanel, BorderLayout.NORTH);
 
@@ -119,6 +127,17 @@ public class MazeApp extends JFrame {
     private void initGameLogic(int mapIdx) {
         Maze maze = new Maze(GARDEN_MAPS[mapIdx]);
         this.gameState = new GameState(maze, new BfsFinder());
+    }
+
+    private void nextMap() {
+        currentMapIndex = (currentMapIndex + 1) % GARDEN_MAPS.length;
+        initGameLogic(currentMapIndex);
+        mazePanel.loadNewMaze(gameState);
+        pack();
+        setLocationRelativeTo(null);
+        updateMoveLabel();
+        statusLabel.setText("Taman baru dimuat! Temui dia di garis finish.");
+        mazePanel.requestFocusInWindow();
     }
 
     private void restartGame() {
@@ -180,6 +199,13 @@ public class MazeApp extends JFrame {
         private int bumpDirRow = 0;
         private int bumpDirCol = 0;
 
+        // Tombol pada kartu Game Over (koordinat panel) + sisa jarak BFS ke finish
+        private final Rectangle playAgainBtn = new Rectangle();
+        private final Rectangle changeMapBtn = new Rectangle();
+        private boolean hoverPlayAgain = false;
+        private boolean hoverChangeMap = false;
+        private int remainingDistance = -1;
+
         // Cache gambar semak (dibuat ulang tiap ganti peta)
         private java.awt.image.BufferedImage bushLayer;
         private Maze bushLayerMaze;
@@ -210,6 +236,8 @@ public class MazeApp extends JFrame {
                         int k = e.getKeyCode();
                         if (k == KeyEvent.VK_ENTER || k == KeyEvent.VK_R || k == KeyEvent.VK_SPACE) {
                             restartGame();
+                        } else if (k == KeyEvent.VK_N) {
+                            nextMap();
                         }
                         return;
                     }
@@ -248,6 +276,22 @@ public class MazeApp extends JFrame {
                 @Override
                 public void mousePressed(MouseEvent e) {
                     requestFocusInWindow();
+                    if (isGameOver && gameOverFade > 0.6) {
+                        if (playAgainBtn.contains(e.getPoint())) {
+                            restartGame();
+                        } else if (changeMapBtn.contains(e.getPoint())) {
+                            nextMap();
+                        }
+                    }
+                }
+            });
+            addMouseMotionListener(new MouseMotionAdapter() {
+                @Override
+                public void mouseMoved(MouseEvent e) {
+                    hoverPlayAgain = isGameOver && playAgainBtn.contains(e.getPoint());
+                    hoverChangeMap = isGameOver && changeMapBtn.contains(e.getPoint());
+                    setCursor(Cursor.getPredefinedCursor(hoverPlayAgain || hoverChangeMap
+                            ? Cursor.HAND_CURSOR : Cursor.DEFAULT_CURSOR));
                 }
             });
 
@@ -281,6 +325,10 @@ public class MazeApp extends JFrame {
             this.deathProgress = 0.0;
             this.isGameOver = false;
             this.gameOverFade = 0.0;
+            this.hoverPlayAgain = this.hoverChangeMap = false;
+            this.playAgainBtn.setBounds(0, 0, 0, 0);
+            this.changeMapBtn.setBounds(0, 0, 0, 0);
+            setCursor(Cursor.getDefaultCursor());
             this.isReunited = false;
             this.reunionProgress = 0.0;
             this.showHint = false;
@@ -366,11 +414,13 @@ public class MazeApp extends JFrame {
                     isDying = false;
                     isGameOver = true;
                     gameOverFade = 0.0;
-                    statusLabel.setText("GAME OVER! Tekan ENTER untuk mengulang.");
+                    List<Cell> rest = state.route();
+                    remainingDistance = rest.isEmpty() ? -1 : rest.size() - 1;
+                    statusLabel.setText("Game over \u2014 tekan ENTER untuk main lagi, atau N untuk ganti taman.");
                 }
             }
             if (isGameOver && gameOverFade < 1.0) {
-                gameOverFade = Math.min(1.0, gameOverFade + dt * 2.0);
+                gameOverFade = Math.min(1.0, gameOverFade + dt * 2.5);
             }
 
             // Update Animasi Bersatu di Finish
@@ -422,12 +472,19 @@ public class MazeApp extends JFrame {
         @Override
         protected void paintComponent(Graphics g) {
             super.paintComponent(g);
-            Graphics2D g2 = (Graphics2D) g.create();
-            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            Graphics2D screen = (Graphics2D) g.create();
+            screen.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
 
             Maze maze = state.maze();
             int rows = maze.height();
             int cols = maze.width();
+
+            // Latar belakang + taman diletakkan di tengah panel (tidak ada strip abu-abu)
+            screen.setColor(new Color(24, 52, 28));
+            screen.fillRect(0, 0, getWidth(), getHeight());
+            Graphics2D g2 = (Graphics2D) screen.create();
+            g2.translate(Math.max(0, (getWidth() - cols * TILE_SIZE) / 2),
+                    Math.max(0, (getHeight() - rows * TILE_SIZE) / 2));
 
             // Guncangan layar sesaat ketika menabrak semak
             if (isDying && deathProgress < 0.3) {
@@ -497,17 +554,19 @@ public class MazeApp extends JFrame {
                 p.draw(g2);
             }
 
-            // 7. Kilatan merah saat menabrak + layar Game Over
+            g2.dispose();
+
+            // 7. Kilatan merah saat menabrak + layar Game Over (koordinat panel)
             if (isDying && deathProgress < 0.35) {
                 int a = (int) (110 * (1.0 - deathProgress / 0.35));
-                g2.setColor(new Color(200, 0, 0, a));
-                g2.fillRect(-10, -10, getWidth() + 20, getHeight() + 20);
+                screen.setColor(new Color(200, 0, 0, a));
+                screen.fillRect(0, 0, getWidth(), getHeight());
             }
             if (isGameOver) {
-                drawGameOverOverlay(g2);
+                drawGameOverOverlay(screen);
             }
 
-            g2.dispose();
+            screen.dispose();
         }
 
         /**
@@ -612,58 +671,109 @@ public class MazeApp extends JFrame {
 
         private void drawGameOverOverlay(Graphics2D g2) {
             double f = gameOverFade;
+            double ease = 1 - Math.pow(1 - f, 3);
             int w = getWidth();
             int h = getHeight();
 
-            g2.setColor(new Color(10, 20, 10, (int) (170 * f)));
-            g2.fillRect(-10, -10, w + 20, h + 20);
+            Graphics2D o = (Graphics2D) g2.create();
+            o.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+            o.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE);
 
-            float alpha = (float) f;
-            Graphics2D tg = (Graphics2D) g2.create();
-            tg.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER, alpha));
-            tg.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+            // Latar gelap dengan vignette
+            float radius = (float) Math.max(w, h) * 0.75f;
+            o.setPaint(new RadialGradientPaint(new java.awt.geom.Point2D.Float(w / 2f, h / 2f), radius,
+                    new float[] { 0f, 1f },
+                    new Color[] { new Color(8, 14, 10, (int) (150 * f)), new Color(4, 8, 5, (int) (215 * f)) }));
+            o.fillRect(0, 0, w, h);
 
-            // Panel kartu di tengah
-            int cardW = Math.min(360, w - 40);
-            int cardH = 170;
+            o.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER, (float) f));
+
+            // Kartu
+            int cardW = Math.min(380, w - 48);
+            int cardH = 292;
             int cardX = (w - cardW) / 2;
-            int cardY = (int) ((h - cardH) / 2 + (1 - f) * 30);
-            tg.setColor(new Color(30, 52, 30, 235));
-            tg.fillRoundRect(cardX, cardY, cardW, cardH, 24, 24);
-            tg.setColor(new Color(120, 170, 110));
-            tg.setStroke(new BasicStroke(2f));
-            tg.drawRoundRect(cardX, cardY, cardW, cardH, 24, 24);
+            int cardY = (int) ((h - cardH) / 2 + 12 + (1 - ease) * 36);
 
-            // Judul GAME OVER dengan bayangan
-            Font titleFont = new Font("SansSerif", Font.BOLD, 40);
-            tg.setFont(titleFont);
-            String title = "GAME OVER";
-            FontMetrics fm = tg.getFontMetrics();
-            int tx = (w - fm.stringWidth(title)) / 2;
-            int ty = cardY + 58;
-            tg.setColor(new Color(0, 0, 0, 160));
-            tg.drawString(title, tx + 3, ty + 3);
-            double pulse = 0.85 + 0.15 * Math.sin(idleWaveTime * 1.5);
-            tg.setColor(new Color(255, (int) (82 * pulse), (int) (82 * pulse)));
-            tg.drawString(title, tx, ty);
+            for (int i = 0; i < 8; i++) { // bayangan lembut
+                o.setColor(new Color(0, 0, 0, 14));
+                o.fillRoundRect(cardX - i, cardY - i + 8, cardW + 2 * i, cardH + 2 * i, 22 + i, 22 + i);
+            }
+            o.setColor(new Color(252, 252, 250));
+            o.fillRoundRect(cardX, cardY, cardW, cardH, 20, 20);
 
-            tg.setFont(new Font("SansSerif", Font.PLAIN, 14));
-            fm = tg.getFontMetrics();
-            String sub = "Kamu tersangkut di semak berduri!";
-            tg.setColor(new Color(230, 240, 225));
-            tg.drawString(sub, (w - fm.stringWidth(sub)) / 2, ty + 32);
+            // Ikon lingkaran merah dengan tanda X, menonjol di atas kartu
+            int iconR = 30;
+            int icx = w / 2;
+            int icy = cardY;
+            o.setColor(new Color(252, 252, 250));
+            o.fillOval(icx - iconR - 6, icy - iconR - 6, (iconR + 6) * 2, (iconR + 6) * 2);
+            o.setPaint(new GradientPaint(icx, icy - iconR, new Color(239, 83, 80), icx, icy + iconR,
+                    new Color(198, 40, 40)));
+            o.fillOval(icx - iconR, icy - iconR, iconR * 2, iconR * 2);
+            o.setColor(Color.WHITE);
+            o.setStroke(new BasicStroke(4.5f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+            int xs = 10;
+            o.drawLine(icx - xs, icy - xs, icx + xs, icy + xs);
+            o.drawLine(icx + xs, icy - xs, icx - xs, icy + xs);
 
-            String steps = "Langkah: " + state.moves();
-            tg.setColor(new Color(190, 225, 180));
-            tg.drawString(steps, (w - fm.stringWidth(steps)) / 2, ty + 54);
+            // Judul + subjudul
+            int y = cardY + iconR + 38;
+            o.setFont(new Font("SansSerif", Font.BOLD, 26));
+            drawCentered(o, "Game Over", w / 2, y, new Color(33, 37, 41));
+            y += 24;
+            o.setFont(new Font("SansSerif", Font.PLAIN, 13));
+            drawCentered(o, "Kamu tersangkut di semak berduri.", w / 2, y, new Color(108, 117, 125));
 
-            tg.setFont(new Font("SansSerif", Font.BOLD, 13));
-            fm = tg.getFontMetrics();
-            String hint = "Tekan ENTER atau klik \"Ulangi\"";
-            int blink = (int) (155 + 100 * Math.abs(Math.sin(idleWaveTime)));
-            tg.setColor(new Color(255, 238, 88, blink));
-            tg.drawString(hint, (w - fm.stringWidth(hint)) / 2, ty + 84);
-            tg.dispose();
+            // Statistik
+            y += 18;
+            int pad = 24;
+            int gap = 12;
+            int boxW = (cardW - pad * 2 - gap) / 2;
+            int boxH = 58;
+            String rest = remainingDistance >= 0 ? String.valueOf(remainingDistance) : "-";
+            drawStatBox(o, cardX + pad, y, boxW, boxH, "LANGKAH", String.valueOf(state.moves()));
+            drawStatBox(o, cardX + pad + boxW + gap, y, boxW, boxH, "SISA KE FINISH", rest);
+
+            // Tombol
+            y += boxH + 18;
+            int btnH = 40;
+            playAgainBtn.setBounds(cardX + pad, y, boxW, btnH);
+            changeMapBtn.setBounds(cardX + pad + boxW + gap, y, boxW, btnH);
+
+            o.setColor(hoverPlayAgain ? new Color(56, 142, 60) : new Color(46, 125, 50));
+            o.fillRoundRect(playAgainBtn.x, playAgainBtn.y, playAgainBtn.width, playAgainBtn.height, 10, 10);
+            o.setFont(new Font("SansSerif", Font.BOLD, 14));
+            drawCentered(o, "Main Lagi", (int) playAgainBtn.getCenterX(), playAgainBtn.y + 25, Color.WHITE);
+
+            o.setColor(hoverChangeMap ? new Color(237, 245, 236) : new Color(252, 252, 250));
+            o.fillRoundRect(changeMapBtn.x, changeMapBtn.y, changeMapBtn.width, changeMapBtn.height, 10, 10);
+            o.setColor(new Color(46, 125, 50));
+            o.setStroke(new BasicStroke(1.5f));
+            o.drawRoundRect(changeMapBtn.x, changeMapBtn.y, changeMapBtn.width - 1, changeMapBtn.height - 1, 10, 10);
+            drawCentered(o, "Ganti Taman", (int) changeMapBtn.getCenterX(), changeMapBtn.y + 25,
+                    new Color(46, 125, 50));
+
+            // Petunjuk keyboard
+            y += btnH + 20;
+            o.setFont(new Font("SansSerif", Font.PLAIN, 11));
+            drawCentered(o, "ENTER  main lagi     \u00b7     N  ganti taman", w / 2, y, new Color(134, 142, 150));
+
+            o.dispose();
+        }
+
+        private void drawStatBox(Graphics2D o, int x, int y, int w, int h, String label, String value) {
+            o.setColor(new Color(241, 245, 240));
+            o.fillRoundRect(x, y, w, h, 12, 12);
+            o.setFont(new Font("SansSerif", Font.BOLD, 10));
+            drawCentered(o, label, x + w / 2, y + 19, new Color(120, 134, 122));
+            o.setFont(new Font("SansSerif", Font.BOLD, 22));
+            drawCentered(o, value, x + w / 2, y + 45, new Color(33, 37, 41));
+        }
+
+        private void drawCentered(Graphics2D o, String text, int cx, int baselineY, Color color) {
+            FontMetrics fm = o.getFontMetrics();
+            o.setColor(color);
+            o.drawString(text, cx - fm.stringWidth(text) / 2, baselineY);
         }
 
         private void drawGrassTuft(Graphics2D g2, int x, int y, int r, int c) {
