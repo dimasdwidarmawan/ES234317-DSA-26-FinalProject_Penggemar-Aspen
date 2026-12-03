@@ -10,6 +10,9 @@ From this directory, using a JDK 17+ on a graphical desktop:
 
 In an IDE, mark src and test as source and test roots and run maze.MazeApp. Append new Java file paths to sources.txt.
 
+## Audio
+The WAV files in `sfx/` provide movement and damage effects, the victory cue, and looping game/result music. The theme stops on a win or blocked move; the result track loops until the player restarts or changes maps.
+
 ## Student tasks
 A. Maze.neighbours — define legal edges.  
 B. GameState.move — apply legal moves and count steps.  

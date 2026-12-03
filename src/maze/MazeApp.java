@@ -51,12 +51,20 @@ public class MazeApp extends JFrame {
     private GardenMazePanel mazePanel;
     private JLabel statusLabel;
     private JLabel moveCounterLabel;
+    private final SoundEffects sounds;
 
     public MazeApp() {
+        sounds = new SoundEffects();
         initGameLogic(currentMapIndex);
 
         setTitle("Garden Maze Escape - Reuniting in the Park");
         setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
+        addWindowListener(new WindowAdapter() {
+            @Override
+            public void windowClosing(WindowEvent event) {
+                sounds.close();
+            }
+        });
         setLayout(new BorderLayout());
 
         // Header Panel bertema alam: baris 1 = judul + kontrol, baris 2 = pesan status.
@@ -121,6 +129,7 @@ public class MazeApp extends JFrame {
         pack();
         setLocationRelativeTo(null);
         setVisible(true);
+        sounds.beginGame();
         mazePanel.requestFocusInWindow();
     }
 
@@ -137,6 +146,7 @@ public class MazeApp extends JFrame {
         setLocationRelativeTo(null);
         updateMoveLabel();
         statusLabel.setText("Taman baru dimuat! Temui dia di garis finish.");
+        sounds.beginGame();
         mazePanel.requestFocusInWindow();
     }
 
@@ -145,6 +155,7 @@ public class MazeApp extends JFrame {
         mazePanel.resetVisualState(gameState);
         updateMoveLabel();
         statusLabel.setText("Mulai dari awal! Gunakan WASD / Panah untuk berjalan.");
+        sounds.beginGame();
         mazePanel.requestFocusInWindow();
     }
 
@@ -195,7 +206,9 @@ public class MazeApp extends JFrame {
         private boolean isDying = false;
         private double deathProgress = 0.0; // 0..1
         private boolean isGameOver = false;
+        private boolean isWinOverlay = false;
         private double gameOverFade = 0.0; // 0..1
+        private boolean resultMusicStarted = false;
         private int bumpDirRow = 0;
         private int bumpDirCol = 0;
 
@@ -232,7 +245,7 @@ public class MazeApp extends JFrame {
             addKeyListener(new KeyAdapter() {
                 @Override
                 public void keyPressed(KeyEvent e) {
-                    if (isGameOver) {
+                    if (isGameOver || isWinOverlay) {
                         int k = e.getKeyCode();
                         if (k == KeyEvent.VK_ENTER || k == KeyEvent.VK_R || k == KeyEvent.VK_SPACE) {
                             restartGame();
@@ -276,7 +289,7 @@ public class MazeApp extends JFrame {
                 @Override
                 public void mousePressed(MouseEvent e) {
                     requestFocusInWindow();
-                    if (isGameOver && gameOverFade > 0.6) {
+                    if ((isGameOver || isWinOverlay) && gameOverFade > 0.6) {
                         if (playAgainBtn.contains(e.getPoint())) {
                             restartGame();
                         } else if (changeMapBtn.contains(e.getPoint())) {
@@ -288,8 +301,8 @@ public class MazeApp extends JFrame {
             addMouseMotionListener(new MouseMotionAdapter() {
                 @Override
                 public void mouseMoved(MouseEvent e) {
-                    hoverPlayAgain = isGameOver && playAgainBtn.contains(e.getPoint());
-                    hoverChangeMap = isGameOver && changeMapBtn.contains(e.getPoint());
+                    hoverPlayAgain = (isGameOver || isWinOverlay) && playAgainBtn.contains(e.getPoint());
+                    hoverChangeMap = (isGameOver || isWinOverlay) && changeMapBtn.contains(e.getPoint());
                     setCursor(Cursor.getPredefinedCursor(hoverPlayAgain || hoverChangeMap
                             ? Cursor.HAND_CURSOR : Cursor.DEFAULT_CURSOR));
                 }
@@ -324,7 +337,9 @@ public class MazeApp extends JFrame {
             this.isDying = false;
             this.deathProgress = 0.0;
             this.isGameOver = false;
+            this.isWinOverlay = false;
             this.gameOverFade = 0.0;
+            this.resultMusicStarted = false;
             this.hoverPlayAgain = this.hoverChangeMap = false;
             this.playAgainBtn.setBounds(0, 0, 0, 0);
             this.changeMapBtn.setBounds(0, 0, 0, 0);
@@ -357,6 +372,7 @@ public class MazeApp extends JFrame {
             updateMoveLabel();
 
             if (moved) {
+                sounds.playMove();
                 // Berhasil melangkah -> Mulai animasi loncat!
                 startRow = visualRow;
                 startCol = visualCol;
@@ -367,6 +383,7 @@ public class MazeApp extends JFrame {
 
                 // Cek kemenangan via state.won()
                 if (state.won()) {
+                    sounds.win();
                     isReunited = true;
                     reunionProgress = 0.0;
                     statusLabel.setText("Yeay! Mereka bersatu di taman dalam " + state.moves() + " langkah!");
@@ -376,6 +393,7 @@ public class MazeApp extends JFrame {
                 }
             } else if (!state.won()) {
                 // move() mengembalikan false -> Menabrak semak-semak berduri -> MATI!
+                sounds.lose();
                 isHopping = false;
                 visualRow = targetRow = startRow = prevRow;
                 visualCol = targetCol = startCol = prevCol;
@@ -419,8 +437,16 @@ public class MazeApp extends JFrame {
                     statusLabel.setText("Game over \u2014 tekan ENTER untuk main lagi, atau N untuk ganti taman.");
                 }
             }
-            if (isGameOver && gameOverFade < 1.0) {
+            if (isReunited && reunionProgress >= 1.0 && !isWinOverlay) {
+                isWinOverlay = true;
+                gameOverFade = 0.0;
+            }
+            if ((isGameOver || isWinOverlay) && gameOverFade < 1.0) {
                 gameOverFade = Math.min(1.0, gameOverFade + dt * 2.5);
+            }
+            if ((isGameOver || isWinOverlay) && gameOverFade >= 1.0 && !resultMusicStarted) {
+                sounds.startResultLoop();
+                resultMusicStarted = true;
             }
 
             // Update Animasi Bersatu di Finish
@@ -562,8 +588,8 @@ public class MazeApp extends JFrame {
                 screen.setColor(new Color(200, 0, 0, a));
                 screen.fillRect(0, 0, getWidth(), getHeight());
             }
-            if (isGameOver) {
-                drawGameOverOverlay(screen);
+            if (isGameOver || isWinOverlay) {
+                drawResultOverlay(screen, isWinOverlay);
             }
 
             screen.dispose();
@@ -669,7 +695,7 @@ public class MazeApp extends JFrame {
             gg.dispose();
         }
 
-        private void drawGameOverOverlay(Graphics2D g2) {
+        private void drawResultOverlay(Graphics2D g2, boolean won) {
             double f = gameOverFade;
             double ease = 1 - Math.pow(1 - f, 3);
             int w = getWidth();
@@ -701,28 +727,38 @@ public class MazeApp extends JFrame {
             o.setColor(new Color(252, 252, 250));
             o.fillRoundRect(cardX, cardY, cardW, cardH, 20, 20);
 
-            // Ikon lingkaran merah dengan tanda X, menonjol di atas kartu
+            // Ikon hasil menonjol di atas kartu
             int iconR = 30;
             int icx = w / 2;
             int icy = cardY;
             o.setColor(new Color(252, 252, 250));
             o.fillOval(icx - iconR - 6, icy - iconR - 6, (iconR + 6) * 2, (iconR + 6) * 2);
-            o.setPaint(new GradientPaint(icx, icy - iconR, new Color(239, 83, 80), icx, icy + iconR,
-                    new Color(198, 40, 40)));
+            o.setPaint(won
+                    ? new GradientPaint(icx, icy - iconR, new Color(102, 187, 106), icx, icy + iconR,
+                            new Color(46, 125, 50))
+                    : new GradientPaint(icx, icy - iconR, new Color(239, 83, 80), icx, icy + iconR,
+                            new Color(198, 40, 40)));
             o.fillOval(icx - iconR, icy - iconR, iconR * 2, iconR * 2);
             o.setColor(Color.WHITE);
-            o.setStroke(new BasicStroke(4.5f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-            int xs = 10;
-            o.drawLine(icx - xs, icy - xs, icx + xs, icy + xs);
-            o.drawLine(icx + xs, icy - xs, icx - xs, icy + xs);
+            if (won) {
+                o.setStroke(new BasicStroke(4.5f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                o.drawLine(icx - 12, icy, icx - 3, icy + 9);
+                o.drawLine(icx - 3, icy + 9, icx + 14, icy - 10);
+            } else {
+                o.setStroke(new BasicStroke(4.5f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                int xs = 10;
+                o.drawLine(icx - xs, icy - xs, icx + xs, icy + xs);
+                o.drawLine(icx + xs, icy - xs, icx - xs, icy + xs);
+            }
 
             // Judul + subjudul
             int y = cardY + iconR + 38;
             o.setFont(new Font("SansSerif", Font.BOLD, 26));
-            drawCentered(o, "Game Over", w / 2, y, new Color(33, 37, 41));
+            drawCentered(o, won ? "YOU WIN!" : "Game Over", w / 2, y, new Color(33, 37, 41));
             y += 24;
             o.setFont(new Font("SansSerif", Font.PLAIN, 13));
-            drawCentered(o, "Kamu tersangkut di semak berduri.", w / 2, y, new Color(108, 117, 125));
+            drawCentered(o, won ? "Kamu berhasil menemukan jalan keluar!"
+                    : "Kamu tersangkut di semak berduri.", w / 2, y, new Color(108, 117, 125));
 
             // Statistik
             y += 18;
@@ -732,7 +768,8 @@ public class MazeApp extends JFrame {
             int boxH = 58;
             String rest = remainingDistance >= 0 ? String.valueOf(remainingDistance) : "-";
             drawStatBox(o, cardX + pad, y, boxW, boxH, "LANGKAH", String.valueOf(state.moves()));
-            drawStatBox(o, cardX + pad + boxW + gap, y, boxW, boxH, "SISA KE FINISH", rest);
+            drawStatBox(o, cardX + pad + boxW + gap, y, boxW, boxH,
+                    won ? "HASIL" : "SISA KE FINISH", won ? "MENANG" : rest);
 
             // Tombol
             y += boxH + 18;
