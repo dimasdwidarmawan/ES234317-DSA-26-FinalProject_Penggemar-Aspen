@@ -1,7 +1,9 @@
 package maze;
 
+import java.io.File;
 import java.io.IOException;
 import java.net.URL;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import javax.sound.sampled.AudioInputStream;
 import javax.sound.sampled.AudioSystem;
@@ -10,16 +12,41 @@ import javax.sound.sampled.LineUnavailableException;
 import javax.sound.sampled.UnsupportedAudioFileException;
 
 final class SoundEffects implements AutoCloseable {
-    private final Clip theme = load("A Home for Flowers (Tulip).wav");
-    private final Clip result = load("omori-win.wav");
-    private final Clip damage = load("snd_damage.wav");
-    private final Clip victory = load("SE_Picnic.wav");
-    private final Clip move = load("SYS_move.wav");
+    // Dimuat di thread latar belakang agar jendela game tidak macet saat dibuka
+    // (file tema ~16 MB). Selama belum selesai dimuat, clip bernilai null dan diabaikan.
+    private volatile Clip theme;
+    private volatile Clip result;
+    private volatile Clip damage;
+    private volatile Clip victory;
+    private volatile Clip move;
+    private volatile boolean themeWanted = false;
+    private volatile boolean closed = false;
 
-    void beginGame() {
+    SoundEffects() {
+        Thread loader = new Thread(() -> {
+            // efek pendek dulu supaya langsung terdengar, musik besar belakangan
+            move = load("SYS_move.wav");
+            damage = load("snd_damage.wav");
+            victory = load("SE_Picnic.wav");
+            result = load("omori-win.wav");
+            theme = load("A Home for Flowers (Tulip).wav");
+            synchronized (this) {
+                if (closed) {
+                    close();
+                } else if (themeWanted) {
+                    loop(theme); // beginGame() dipanggil sebelum tema selesai dimuat
+                }
+            }
+        }, "sound-loader");
+        loader.setDaemon(true);
+        loader.start();
+    }
+
+    synchronized void beginGame() {
         stop(result);
         stop(damage);
         stop(victory);
+        themeWanted = true;
         loop(theme);
     }
 
@@ -27,17 +54,19 @@ final class SoundEffects implements AutoCloseable {
         play(move);
     }
 
-    void lose() {
+    synchronized void lose() {
+        themeWanted = false;
         stop(theme);
         stop(victory);
         play(damage);
     }
 
-    void startResultLoop() {
+    synchronized void startResultLoop() {
         loop(result);
     }
 
-    void win() {
+    synchronized void win() {
+        themeWanted = false;
         stop(theme);
         stop(damage);
         play(victory);
@@ -60,17 +89,24 @@ final class SoundEffects implements AutoCloseable {
     }
 
     private static void stop(Clip clip) {
-        if (clip != null && clip.isRunning()) {
+        // Tanpa cek isRunning(): clip yang baru saja start() belum tentu "running",
+        // sehingga suara bisa lolos tidak terhenti saat pemain cepat menekan Ulangi.
+        if (clip != null) {
             clip.stop();
         }
     }
 
     private static Clip load(String filename) {
         URL resource = SoundEffects.class.getResource("/sfx/" + filename);
+        File file = resource == null ? findFile(filename) : null;
+        if (resource == null && file == null) {
+            System.err.println("Unable to find sound sfx/" + filename);
+            return null;
+        }
         Clip clip = null;
         try (AudioInputStream audio = resource != null
                 ? AudioSystem.getAudioInputStream(resource)
-                : AudioSystem.getAudioInputStream(Path.of("sfx", filename).toFile())) {
+                : AudioSystem.getAudioInputStream(file)) {
             clip = AudioSystem.getClip();
             clip.open(audio);
             return clip;
@@ -83,8 +119,29 @@ final class SoundEffects implements AutoCloseable {
         }
     }
 
+    /**
+     * Cari folder sfx/ di folder kerja saat ini, lalu naik dari lokasi file .class
+     * (misalnya out/ atau bin/ -> root proyek). Dengan begitu suara tetap jalan
+     * walaupun game dijalankan dari IDE atau dari folder lain.
+     */
+    private static File findFile(String filename) {
+        Path direct = Path.of("sfx", filename);
+        if (Files.isRegularFile(direct)) return direct.toFile();
+        try {
+            Path dir = Path.of(SoundEffects.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+            for (int i = 0; i < 4 && dir != null; i++, dir = dir.getParent()) {
+                Path candidate = dir.resolve("sfx").resolve(filename);
+                if (Files.isRegularFile(candidate)) return candidate.toFile();
+            }
+        } catch (Exception ignored) {
+            // lokasi kode tidak diketahui; cukup pakai folder kerja
+        }
+        return null;
+    }
+
     @Override
-    public void close() {
+    public synchronized void close() {
+        closed = true;
         close(theme);
         close(result);
         close(damage);

@@ -47,6 +47,10 @@ public class MazeApp extends JFrame {
     };
 
     private int currentMapIndex = 0;
+    // "Ganti Taman" membuat peta acak yang dijamin punya jalan ke finish
+    private final MazeGenerator mazeGenerator = new MazeGenerator();
+    private static final int[] RANDOM_WIDTHS = { 15, 17 };
+    private static final int RANDOM_HEIGHT = 13;
     private GameState gameState;
     private GardenMazePanel mazePanel;
     private JLabel statusLabel;
@@ -55,7 +59,7 @@ public class MazeApp extends JFrame {
 
     public MazeApp() {
         sounds = new SoundEffects();
-        initGameLogic(currentMapIndex);
+        initGameLogic(GARDEN_MAPS[currentMapIndex]);
 
         setTitle("Garden Maze Escape - Reuniting in the Park");
         setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
@@ -133,14 +137,14 @@ public class MazeApp extends JFrame {
         mazePanel.requestFocusInWindow();
     }
 
-    private void initGameLogic(int mapIdx) {
-        Maze maze = new Maze(GARDEN_MAPS[mapIdx]);
+    private void initGameLogic(String[] mapRows) {
+        Maze maze = new Maze(mapRows);
         this.gameState = new GameState(maze, new BfsFinder());
     }
 
     private void nextMap() {
-        currentMapIndex = (currentMapIndex + 1) % GARDEN_MAPS.length;
-        initGameLogic(currentMapIndex);
+        int width = RANDOM_WIDTHS[(int) (Math.random() * RANDOM_WIDTHS.length)];
+        initGameLogic(mazeGenerator.generate(width, RANDOM_HEIGHT));
         mazePanel.loadNewMaze(gameState);
         pack();
         setLocationRelativeTo(null);
