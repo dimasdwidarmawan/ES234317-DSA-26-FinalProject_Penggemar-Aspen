@@ -18,6 +18,9 @@ import java.util.Random;
 
 public class MazeApp extends JFrame {
 
+    /** Fixture "exit tak terjangkau" untuk uji manual: java -cp out maze.MazeApp unreachable */
+    static final String[] UNREACHABLE_FIXTURE = { "S#E" };
+
     /** Peta kecil yang dipakai oleh test/maze/Checks.java (jangan dihapus). */
     static final Maze DEMO = new Maze("S..#...", ".#.#.#.", "...#.#.", ".#...#E", ".......");
 
@@ -67,8 +70,13 @@ public class MazeApp extends JFrame {
     private final SoundEffects sounds;
 
     public MazeApp() {
+        this(null);
+    }
+
+    /** firstMap == null berarti peta taman pertama yang tetap (GARDEN_MAPS[0]). */
+    public MazeApp(String[] firstMap) {
         sounds = new SoundEffects();
-        initGameLogic(GARDEN_MAPS[currentMapIndex]);
+        initGameLogic(firstMap != null ? firstMap : GARDEN_MAPS[currentMapIndex]);
 
         setTitle("Garden Maze Escape - Reuniting in the Park");
         setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
@@ -104,7 +112,7 @@ public class MazeApp extends JFrame {
 
         JButton hintBtn = createStyledButton("Hint BFS");
         hintBtn.addActionListener(e -> {
-            mazePanel.toggleHint();
+            mazePanel.requestHint();
             mazePanel.requestFocusInWindow();
         });
 
@@ -189,7 +197,8 @@ public class MazeApp extends JFrame {
     }
 
     public static void main(String[] args) {
-        SwingUtilities.invokeLater(MazeApp::new);
+        String[] firstMap = args.length > 0 && args[0].equals("unreachable") ? UNREACHABLE_FIXTURE : null;
+        SwingUtilities.invokeLater(() -> new MazeApp(firstMap));
     }
 
     // =========================================================================
@@ -241,8 +250,8 @@ public class MazeApp extends JFrame {
         private double reunionProgress = 0.0;
         private double idleWaveTime = 0.0;
 
-        // Hint Path (menggunakan state.route() dari BfsFinder)
-        private boolean showHint = false;
+        // Penanda hint: hanya kotak berikutnya pada rute terpendek (state.route().get(1))
+        private final HintTracker hint = new HintTracker();
 
         // Sistem Partikel (Daun terbang saat nabrak bush & Hati saat finish)
         private final List<Particle> particles = new ArrayList<>();
@@ -359,14 +368,17 @@ public class MazeApp extends JFrame {
             setCursor(Cursor.getDefaultCursor());
             this.isReunited = false;
             this.reunionProgress = 0.0;
-            this.showHint = false;
+            this.hint.clear();
             this.particles.clear();
             syncPositionImmediate();
             repaint();
         }
 
-        public void toggleHint() {
-            this.showHint = !this.showHint;
+        /** Tombol Hint: tandai kotak berikutnya dari posisi saat ini. Posisi & langkah tidak berubah. */
+        public void requestHint() {
+            if (isDying || isGameOver) return;
+            hint.request(state);
+            statusLabel.setText(hint.message());
         }
 
         private void syncPositionImmediate() {
@@ -382,6 +394,11 @@ public class MazeApp extends JFrame {
 
             // Panggil method move(dr, dc) dari GameState asli
             boolean moved = state.move(dRow, dCol);
+            boolean hadHint = hint.status() != HintTracker.Status.HIDDEN;
+            hint.afterMove(moved); // langkah yang berhasil menghapus penanda lama
+            if (moved && hadHint) {
+                statusLabel.setText("Langkah diambil. Tekan Hint lagi untuk langkah berikutnya.");
+            }
             updateMoveLabel();
 
             if (moved) {
@@ -548,8 +565,8 @@ public class MazeApp extends JFrame {
             }
 
             // 2. Gambar Hint Jalur BFS dari state.route()
-            if (showHint && !isReunited && !isDying && !isGameOver) {
-                drawHintPath(g2);
+            if (hint.status() == HintTracker.Status.NEXT_STEP && !isReunited && !isDying && !isGameOver) {
+                drawHintMarker(g2);
             }
 
             // 3. Gambar Dekorasi Garis Finish (Garden Arch)
@@ -1128,16 +1145,34 @@ public class MazeApp extends JFrame {
             gg.dispose();
         }
 
-        private void drawHintPath(Graphics2D g2) {
-            List<Cell> path = state.route();
-            if (path != null) {
-                g2.setColor(new Color(255, 238, 88, 180));
-                for (Cell cell : path) {
-                    int px = cell.col() * TILE_SIZE + TILE_SIZE / 2 - 5;
-                    int py = cell.row() * TILE_SIZE + TILE_SIZE / 2 - 5;
-                    g2.fillOval(px, py, 10, 10);
-                }
+        /** Sorot kotak berikutnya dan beri panah ke arah langkah yang disarankan. */
+        private void drawHintMarker(Graphics2D g2) {
+            Cell next = hint.target();
+            int x = next.col() * TILE_SIZE;
+            int y = next.row() * TILE_SIZE;
+            float pulse = (float) (0.6 + 0.4 * Math.abs(Math.sin(idleWaveTime * 0.8)));
+
+            g2.setColor(new Color(255, 235, 59, 120));
+            g2.fillRoundRect(x + 3, y + 3, TILE_SIZE - 6, TILE_SIZE - 6, 12, 12);
+            Stroke old = g2.getStroke();
+            g2.setStroke(new BasicStroke(2.5f));
+            g2.setColor(new Color(255, 179, 0, (int) (255 * pulse)));
+            g2.drawRoundRect(x + 3, y + 3, TILE_SIZE - 6, TILE_SIZE - 6, 12, 12);
+
+            // panah (chevron) ke arah langkah berikutnya
+            Graphics2D ag = (Graphics2D) g2.create();
+            ag.translate(x + TILE_SIZE / 2.0, y + TILE_SIZE / 2.0);
+            switch (hint.direction()) {
+                case "bawah": ag.rotate(Math.PI / 2); break;
+                case "kiri": ag.rotate(Math.PI); break;
+                case "atas": ag.rotate(-Math.PI / 2); break;
+                default: break; // kanan
             }
+            ag.setStroke(new BasicStroke(3.5f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+            ag.setColor(new Color(230, 81, 0));
+            ag.drawPolyline(new int[] { -5, 4, -5 }, new int[] { -8, 0, 8 }, 3);
+            ag.dispose();
+            g2.setStroke(old);
         }
     }
 
