@@ -1,0 +1,15 @@
+# Folder hasil compile Java
+bin/
+out/
+*.class
+
+# File bawaan IDE (VS Code / IntelliJ / Eclipse)
+.vscode/
+.idea/
+.settings/
+.project
+.classpath
+
+# File sistem operasi
+.DS_Store
+Thumbs.db
