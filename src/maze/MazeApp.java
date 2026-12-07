@@ -110,17 +110,31 @@ public class MazeApp extends JFrame {
         moveCounterLabel.setFont(new Font("SansSerif", Font.BOLD, 13));
         moveCounterLabel.setBorder(BorderFactory.createEmptyBorder(0, 0, 0, 8));
 
-        JButton hintBtn = createStyledButton("Hint BFS");
-        hintBtn.addActionListener(e -> {
-            mazePanel.requestHint();
-            mazePanel.requestFocusInWindow();
-        });
+        // Satu Action dipakai bersama oleh tombol dan tombol keyboard (Key Bindings),
+        // sehingga klik tombol dan tekan tombol keyboard selalu melakukan hal yang sama.
+        Action hintAction = new AbstractAction("Hint (H)") {
+            @Override
+            public void actionPerformed(ActionEvent e) {
+                mazePanel.requestHint();
+                mazePanel.requestFocusInWindow();
+            }
+        };
+        Action restartAction = new AbstractAction("Ulangi (R)") {
+            @Override
+            public void actionPerformed(ActionEvent e) {
+                restartGame();
+            }
+        };
+        Action nextMapAction = new AbstractAction("Ganti Taman (N)") {
+            @Override
+            public void actionPerformed(ActionEvent e) {
+                nextMap();
+            }
+        };
 
-        JButton resetBtn = createStyledButton("Ulangi");
-        resetBtn.addActionListener(e -> restartGame());
-
-        JButton nextMapBtn = createStyledButton("Ganti Taman");
-        nextMapBtn.addActionListener(e -> nextMap());
+        JButton hintBtn = createStyledButton(hintAction);
+        JButton resetBtn = createStyledButton(restartAction);
+        JButton nextMapBtn = createStyledButton(nextMapAction);
 
         rightControls.add(moveCounterLabel);
         rightControls.add(hintBtn);
@@ -133,7 +147,7 @@ public class MazeApp extends JFrame {
         statusBar.setBorder(BorderFactory.createCompoundBorder(
                 BorderFactory.createMatteBorder(1, 0, 0, 0, new Color(70, 120, 76)),
                 BorderFactory.createEmptyBorder(7, 16, 7, 16)));
-        statusLabel = new JLabel("Temui dia di ujung taman! (WASD / Panah)");
+        statusLabel = new JLabel("Temui dia di ujung taman! WASD / Panah untuk jalan, H untuk hint, R untuk ulangi.");
         statusLabel.setForeground(new Color(225, 240, 218));
         statusLabel.setFont(new Font("SansSerif", Font.PLAIN, 13));
         statusBar.add(statusLabel, BorderLayout.CENTER);
@@ -146,6 +160,15 @@ public class MazeApp extends JFrame {
         // Panel Utama Game
         mazePanel = new GardenMazePanel(gameState);
         add(mazePanel, BorderLayout.CENTER);
+
+        InputMap keys = mazePanel.getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW);
+        ActionMap actions = mazePanel.getActionMap();
+        keys.put(KeyStroke.getKeyStroke(KeyEvent.VK_H, 0), "hint");
+        keys.put(KeyStroke.getKeyStroke(KeyEvent.VK_R, 0), "restart");
+        keys.put(KeyStroke.getKeyStroke(KeyEvent.VK_N, 0), "nextMap");
+        actions.put("hint", hintAction);
+        actions.put("restart", restartAction);
+        actions.put("nextMap", nextMapAction);
 
         pack();
         setLocationRelativeTo(null);
@@ -184,8 +207,8 @@ public class MazeApp extends JFrame {
         moveCounterLabel.setText("Langkah: " + gameState.moves());
     }
 
-    private JButton createStyledButton(String text) {
-        JButton btn = new JButton(text);
+    private JButton createStyledButton(Action action) {
+        JButton btn = new JButton(action);
         btn.setBackground(new Color(232, 245, 224));
         btn.setForeground(new Color(34, 70, 40));
         btn.setFocusPainted(false);
@@ -269,10 +292,9 @@ public class MazeApp extends JFrame {
                 public void keyPressed(KeyEvent e) {
                     if (isGameOver || isWinOverlay) {
                         int k = e.getKeyCode();
-                        if (k == KeyEvent.VK_ENTER || k == KeyEvent.VK_R || k == KeyEvent.VK_SPACE) {
+                        // R dan N ditangani Key Bindings (sama dengan tombol di header)
+                        if (k == KeyEvent.VK_ENTER || k == KeyEvent.VK_SPACE) {
                             restartGame();
-                        } else if (k == KeyEvent.VK_N) {
-                            nextMap();
                         }
                         return;
                     }
