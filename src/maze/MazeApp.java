@@ -267,6 +267,19 @@ public class MazeApp extends JFrame {
         // Cache gambar semak (dibuat ulang tiap ganti peta)
         private java.awt.image.BufferedImage bushLayer;
         private Maze bushLayerMaze;
+        // Pemandangan kota di sekitar taman (mengisi ruang kosong saat layar penuh)
+        private final CityBackdrop city = new CityBackdrop();
+        private double bushLayerScale = 1.0;
+
+        /**
+         * Skala tampilan taman: 1.0 pada ukuran jendela awal, membesar saat layar penuh
+         * sambil menyisakan ruang untuk jalan dan kota di sekelilingnya.
+         */
+        private double viewScale(int cols, int rows) {
+            double byWidth = getWidth() * 0.62 / (cols * TILE_SIZE);
+            double byHeight = getHeight() * 0.80 / (rows * TILE_SIZE);
+            return Math.max(1.0, Math.min(2.2, Math.min(byWidth, byHeight)));
+        }
 
         // 3. Efek Bersatu di Garis Finish
         private boolean isReunited = false;
@@ -463,6 +476,7 @@ public class MazeApp extends JFrame {
 
         private void updateAnimations(double dt) {
             idleWaveTime += dt * 4.0;
+            city.update(dt);
 
             // Update Animasi Loncat (Hop)
             if (isHopping) {
@@ -557,12 +571,18 @@ public class MazeApp extends JFrame {
             int rows = maze.height();
             int cols = maze.width();
 
-            // Latar belakang + taman diletakkan di tengah panel (tidak ada strip abu-abu)
-            screen.setColor(new Color(24, 52, 28));
-            screen.fillRect(0, 0, getWidth(), getHeight());
+            // Taman ikut membesar saat jendela besar (layar penuh), tetapi tidak pernah mengecil
+            double view = viewScale(cols, rows);
+            int parkW = (int) Math.round(cols * TILE_SIZE * view);
+            int parkH = (int) Math.round(rows * TILE_SIZE * view);
+            int parkX = Math.max(0, (getWidth() - parkW) / 2);
+            int parkY = Math.max(0, (getHeight() - parkH) / 2);
+            // Latar belakang kota + taman diletakkan di tengah panel
+            city.paint(screen, getWidth(), getHeight(), new Rectangle(parkX, parkY, parkW, parkH),
+                    maze.start().row(), (int) Math.round(TILE_SIZE * view), view);
             Graphics2D g2 = (Graphics2D) screen.create();
-            g2.translate(Math.max(0, (getWidth() - cols * TILE_SIZE) / 2),
-                    Math.max(0, (getHeight() - rows * TILE_SIZE) / 2));
+            g2.translate(parkX, parkY);
+            g2.scale(view, view);
 
             // Guncangan layar sesaat ketika menabrak semak
             if (isDying && deathProgress < 0.3) {
@@ -598,11 +618,16 @@ public class MazeApp extends JFrame {
             drawGoalGardenArch(g2, goalC * TILE_SIZE, goalR * TILE_SIZE);
 
             // 4. Gambar Dinding (!maze.open(cell)) sebagai Semak-Semak (Bush) realistis
-            if (bushLayer == null || bushLayerMaze != maze) {
-                bushLayer = buildBushLayer(maze);
+            if (bushLayer == null || bushLayerMaze != maze || bushLayerScale != view) {
+                bushLayer = buildBushLayer(maze, view);
                 bushLayerMaze = maze;
+                bushLayerScale = view;
             }
-            g2.drawImage(bushLayer, 0, 0, null);
+            // gambar semak dibuat pada resolusi layar agar tetap tajam saat diperbesar
+            Graphics2D bushG = (Graphics2D) g2.create();
+            bushG.scale(1.0 / view, 1.0 / view);
+            bushG.drawImage(bushLayer, 0, 0, null);
+            bushG.dispose();
 
             // 5. Gambar Karakter Perempuan (Menunggu di Exit) & Laki-laki (Player)
             double girlBaseX = goalC * TILE_SIZE + TILE_SIZE / 2.0;
@@ -885,12 +910,14 @@ public class MazeApp extends JFrame {
          * Membuat satu gambar berisi seluruh semak pada peta. Gambar ini di-cache
          * sehingga daun-daun tidak perlu digambar ulang setiap frame.
          */
-        private java.awt.image.BufferedImage buildBushLayer(Maze maze) {
+        private java.awt.image.BufferedImage buildBushLayer(Maze maze, double scale) {
             int rows = maze.height();
             int cols = maze.width();
             java.awt.image.BufferedImage img = new java.awt.image.BufferedImage(
-                    cols * TILE_SIZE, rows * TILE_SIZE, java.awt.image.BufferedImage.TYPE_INT_ARGB);
+                    (int) Math.ceil(cols * TILE_SIZE * scale), (int) Math.ceil(rows * TILE_SIZE * scale),
+                    java.awt.image.BufferedImage.TYPE_INT_ARGB);
             Graphics2D g = img.createGraphics();
+            g.scale(scale, scale);
             g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
             g.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY);
 
