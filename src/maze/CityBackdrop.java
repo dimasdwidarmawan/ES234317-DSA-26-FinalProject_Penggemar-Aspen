@@ -85,9 +85,52 @@ final class CityBackdrop {
     /** Dipanggil dari loop animasi panel. */
     void update(double dt) {
         time += dt;
-        for (Car c : cars) c.update(dt);
+        moveCarsWithoutCrashing(dt);
         for (Walker p : walkers) p.update(dt);
         for (Cloud c : clouds) c.update(dt, width);
+    }
+
+    /**
+     * Setiap kendaraan berhenti bila ada kendaraan lain tepat di depannya (antre di belakangnya
+     * atau menunggu di persimpangan). Bila dua kendaraan saling menghalangi, yang urutannya
+     * lebih awal jalan duluan supaya tidak macet selamanya.
+     */
+    private void moveCarsWithoutCrashing(double dt) {
+        int n = cars.size();
+        double[][] pose = new double[n][];
+        for (int i = 0; i < n; i++) pose[i] = cars.get(i).pose();
+        boolean[][] blocks = new boolean[n][];
+        for (int i = 0; i < n; i++) {
+            blocks[i] = new boolean[n];
+            double hx = Math.sin(pose[i][2]), hy = -Math.cos(pose[i][2]);
+            for (int j = 0; j < n; j++) {
+                if (i == j) continue;
+                // periksa depan, tengah, dan belakang badan kendaraan lain
+                double ox = Math.sin(pose[j][2]), oy = -Math.cos(pose[j][2]);
+                double oh = cars.get(j).halfLength();
+                for (int k = -1; k <= 1 && !blocks[i][j]; k++) {
+                    double dx = pose[j][0] + ox * oh * k - pose[i][0];
+                    double dy = pose[j][1] + oy * oh * k - pose[i][1];
+                    double ahead = dx * hx + dy * hy;
+                    double side = Math.abs(dx * -hy + dy * hx);
+                    if (ahead > 0 && ahead < cars.get(i).halfLength() + 16 && side < 13) blocks[i][j] = true;
+                }
+            }
+        }
+        for (int i = 0; i < n; i++) {
+            boolean stop = false;
+            for (int j = 0; j < n && !stop; j++) {
+                if (blocks[i][j] && !(blocks[j][i] && i < j)) stop = true;
+            }
+            Car c = cars.get(i);
+            // pengaman: jangan menunggu selamanya bila tiga kendaraan saling mengunci
+            if (stop && c.waited < 3.0) {
+                c.waited += dt;
+            } else {
+                c.waited = 0;
+                c.update(dt);
+            }
+        }
     }
 
     /**
@@ -506,7 +549,7 @@ final class CityBackdrop {
                 : new Rectangle(to, center - half4, WALK, half4 * 2));
 
         // Mobil masuk dari jalan raya (atau dari luar layar), lewat jalan kecil, lalu belok ke jalan raya
-        int n = Math.max(1, (to - from) / 260);
+        int n = rnd.nextDouble() < 0.65 ? 1 : 0;
         for (int i = 0; i < n; i++) {
             int dir = rnd.nextBoolean() ? 1 : -1;
             double[][] path = localPath(vertical, center, from, to, dir, fromJoins, toJoins);
@@ -788,7 +831,7 @@ final class CityBackdrop {
     private void addLane(boolean vertical, int center, int dir, int length, Random rnd, boolean mainRoad) {
         double min = -60, max = length + 60;
         double speed = 55 + rnd.nextDouble() * 45;
-        int n = Math.max(1, (int) ((max - min) / (110 + rnd.nextInt(60))));
+        int n = Math.max(1, (int) ((max - min) / (260 + rnd.nextInt(140))));
         double spacing = (max - min) / n;
         for (int i = 0; i < n; i++) {
             double pos = min + i * spacing + rnd.nextDouble() * spacing * 0.25;
@@ -823,6 +866,7 @@ final class CityBackdrop {
         final int type; // 0 mobil, 1 motor, 2 bus
         final Color color;
         double pos;
+        double waited;
         // rute berbelok (mobil jalan kecil); null = lurus di satu lajur
         double[] px, py, cum;
 
@@ -870,36 +914,41 @@ final class CityBackdrop {
             return Math.atan2(dx, -dy); // 0 = menghadap ke atas
         }
 
+        double halfLength() {
+            return type == 2 ? 32 : (type == 1 ? 12 : 17);
+        }
+
+        /** Posisi dan arah hadap saat ini: {x, y, sudut}. */
+        double[] pose() {
+            if (px == null) {
+                double angle = vertical ? (dir < 0 ? 0 : Math.PI) : (dir > 0 ? Math.PI / 2 : -Math.PI / 2);
+                return vertical ? new double[] { lane, pos, angle } : new double[] { pos, lane, angle };
+            }
+            int i = 1;
+            while (i < cum.length - 1 && cum[i] < pos) i++;
+            double seg = cum[i] - cum[i - 1];
+            double t = seg <= 0 ? 0 : (pos - cum[i - 1]) / seg;
+            double angle = heading(px[i] - px[i - 1], py[i] - py[i - 1]);
+            // putar halus menjelang dan sesudah belokan
+            double toCorner = cum[i] - pos;
+            if (i < cum.length - 1 && toCorner < 14) {
+                double next = heading(px[i + 1] - px[i], py[i + 1] - py[i]);
+                angle += Math.atan2(Math.sin(next - angle), Math.cos(next - angle)) * (1 - toCorner / 14) * 0.5;
+            }
+            double fromCorner = pos - cum[i - 1];
+            if (i > 1 && fromCorner < 14) {
+                double prev = heading(px[i - 1] - px[i - 2], py[i - 1] - py[i - 2]);
+                angle += Math.atan2(Math.sin(prev - angle), Math.cos(prev - angle)) * (1 - fromCorner / 14) * 0.5;
+            }
+            return new double[] { px[i - 1] + (px[i] - px[i - 1]) * t, py[i - 1] + (py[i] - py[i - 1]) * t, angle };
+        }
+
         void draw(Graphics2D g) {
             Graphics2D c = (Graphics2D) g.create();
             c.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-            double angle;
-            if (px != null) {
-                int i = 1;
-                while (i < cum.length - 1 && cum[i] < pos) i++;
-                double seg = cum[i] - cum[i - 1];
-                double t = seg <= 0 ? 0 : (pos - cum[i - 1]) / seg;
-                c.translate(px[i - 1] + (px[i] - px[i - 1]) * t, py[i - 1] + (py[i] - py[i - 1]) * t);
-                angle = heading(px[i] - px[i - 1], py[i] - py[i - 1]);
-                // putar halus menjelang belokan
-                double toCorner = cum[i] - pos;
-                if (i < cum.length - 1 && toCorner < 14) {
-                    double next = heading(px[i + 1] - px[i], py[i + 1] - py[i]);
-                    double diff = Math.atan2(Math.sin(next - angle), Math.cos(next - angle));
-                    angle += diff * (1 - toCorner / 14) * 0.5;
-                }
-                double fromCorner = pos - cum[i - 1];
-                if (i > 1 && fromCorner < 14) {
-                    double prev = heading(px[i - 1] - px[i - 2], py[i - 1] - py[i - 2]);
-                    double diff = Math.atan2(Math.sin(prev - angle), Math.cos(prev - angle));
-                    angle += diff * (1 - fromCorner / 14) * 0.5;
-                }
-            } else {
-                if (vertical) c.translate(lane, pos);
-                else c.translate(pos, lane);
-                // digambar menghadap ke atas, lalu diputar sesuai arah
-                angle = vertical ? (dir < 0 ? 0 : Math.PI) : (dir > 0 ? Math.PI / 2 : -Math.PI / 2);
-            }
+            double[] p = pose();
+            c.translate(p[0], p[1]);
+            double angle = p[2];
             c.rotate(angle);
             if (type == 1) {
                 c.scale(1.3, 1.3);

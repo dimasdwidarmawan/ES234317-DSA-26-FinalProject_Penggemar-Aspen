@@ -186,8 +186,18 @@ public class MazeApp extends JFrame {
         int width = RANDOM_WIDTHS[(int) (Math.random() * RANDOM_WIDTHS.length)];
         initGameLogic(mazeGenerator.generate(width, RANDOM_HEIGHT));
         mazePanel.loadNewMaze(gameState);
-        pack();
-        setLocationRelativeTo(null);
+        if ((getExtendedState() & JFrame.MAXIMIZED_BOTH) == JFrame.MAXIMIZED_BOTH) {
+            // Layar penuh tetap layar penuh: cukup susun ulang panel
+            mazePanel.revalidate();
+        } else {
+            // Jendela hanya membesar bila taman baru lebih lebar, tidak pernah mengecil
+            Dimension before = getSize();
+            pack();
+            Dimension needed = getSize();
+            setSize(Math.max(before.width, needed.width), Math.max(before.height, needed.height));
+            if (!getSize().equals(before)) setLocationRelativeTo(null);
+        }
+        mazePanel.repaint();
         updateMoveLabel();
         statusLabel.setText("Taman baru dimuat! Temui dia di garis finish.");
         sounds.beginGame();
